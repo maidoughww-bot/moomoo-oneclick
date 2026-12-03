@@ -25,6 +25,7 @@ GLOBAL_SECURITY_FIRMS: tuple[str, ...] = (
     "FUTUSECURITIES",   # Hong Kong
     "FUTUAU",           # Australia
     "FUTUCA",           # Canada
+    "FUTUMY",           # Malaysia
     "FUTUJP",           # Japan
 )
 
@@ -71,12 +72,20 @@ def find_local_opend_executable() -> Path | None:
     if sys_name == "Windows":
         roots = [
             Path(os.environ.get("LOCALAPPDATA", "")),
+            Path(os.environ.get("APPDATA", "")),
             Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")),
             Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")),
             home / "Desktop",
             home / "Downloads",
         ]
-        patterns = ["*OpenD*/*OpenD*GUI*.exe", "*OpenD*/OpenD.exe", "Futu*/*OpenD*.exe", "moomoo*/*OpenD*.exe"]
+        patterns = [
+            "*OpenD*/*OpenD*GUI*.exe",
+            "*OpenD*/*/*OpenD*GUI*.exe",
+            "*OpenD*/OpenD.exe",
+            "Futu*/*OpenD*.exe",
+            "moomoo*/*OpenD*.exe",
+            "Moomoo*/*OpenD*.exe",
+        ]
         for root in roots:
             if root and root.exists():
                 for pat in patterns:
@@ -85,6 +94,8 @@ def find_local_opend_executable() -> Path | None:
         roots = [Path("/Applications"), home / "Applications", home / "Downloads", home / "Desktop"]
         for root in roots:
             if root.exists():
+                candidates.extend(root.glob("*OpenD*GUI*.app"))
+                candidates.extend(root.glob("*OpenD*/*OpenD*GUI*.app"))
                 candidates.extend(root.glob("*OpenD*.app"))
                 candidates.extend(root.glob("*OpenD*/*OpenD*.app"))
 
