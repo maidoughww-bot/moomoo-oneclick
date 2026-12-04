@@ -55,10 +55,18 @@
   .venv/bin/python -m pip install -e .
   ```
 
-### Step 4：后台常驻拉起本地傻瓜式图形向导（自动弹开 `http://127.0.0.1:8765` 与官方 OpenD，且不阻塞 AI 终端！）
-- **Windows**：`.\.venv\Scripts\python -m moomoo_oneclick --background`
-- **macOS / Linux**：`.venv/bin/python -m moomoo_oneclick --background`
-（注：`--background` 会在后台守护运行本地向导网页、自动在用户浏览器打开 `http://127.0.0.1:8765`、自动唤起本地 OpenD 客户端或官方下载页，并立即返回退出码 `0`，不会卡死你的命令行工具！）
+### Step 4：全自动下载/安装官方 OpenD 客户端，并后台拉起本地向导网页
+- **Windows**：
+  ```powershell
+  .\.venv\Scripts\python -m moomoo_oneclick --install-opend
+  .\.venv\Scripts\python -m moomoo_oneclick --background
+  ```
+- **macOS / Linux**：
+  ```bash
+  .venv/bin/python -m moomoo_oneclick --install-opend
+  .venv/bin/python -m moomoo_oneclick --background
+  ```
+（注：`--install-opend` 会自动检测本机是否已安装 `moomoo OpenD`；若未安装，会自动从 moomoo 官方最新直链下载对应系统的安装包、自动解压安装并直接弹出 OpenD 登录窗口！随后 `--background` 会在后台启动 `http://127.0.0.1:8765` 向导网页并立即返回退出码 `0`，不会卡死你的命令行工具！）
 
 启动成功后，只用大白话跟用户说这一句：
 > **“已经全部帮你装好并打开本地控制台啦！现在你只需要做一件事：在弹出来的官方 moomoo OpenD 窗口里输入你的账号和密码点登录，网页就会自动连上你的模拟盘，点一下绿色大按钮就能测试第一笔自动下单！”**

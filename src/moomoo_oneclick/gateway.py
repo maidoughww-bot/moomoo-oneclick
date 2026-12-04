@@ -14,7 +14,12 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
-OPEND_DOWNLOAD_URL = "https://www.moomoo.com/download/OpenAPI"
+from moomoo_oneclick.opend_installer import (
+    OPEND_DOWNLOAD_PAGE as OPEND_DOWNLOAD_URL,
+    ensure_and_launch_opend,
+    find_local_opend_executable,
+)
+
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 11111
 RET_OK = 0
@@ -63,63 +68,9 @@ def is_port_open(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, timeout: fl
         return False
 
 
-def find_local_opend_executable() -> Path | None:
-    """Search common Windows & macOS install/download folders for official moomoo OpenD GUI/CLI."""
-    sys_name = platform.system()
-    candidates: list[Path] = []
-    home = Path.home()
-
-    if sys_name == "Windows":
-        roots = [
-            Path(os.environ.get("LOCALAPPDATA", "")),
-            Path(os.environ.get("APPDATA", "")),
-            Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")),
-            Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")),
-            home / "Desktop",
-            home / "Downloads",
-        ]
-        patterns = [
-            "*OpenD*/*OpenD*GUI*.exe",
-            "*OpenD*/*/*OpenD*GUI*.exe",
-            "*OpenD*/OpenD.exe",
-            "Futu*/*OpenD*.exe",
-            "moomoo*/*OpenD*.exe",
-            "Moomoo*/*OpenD*.exe",
-        ]
-        for root in roots:
-            if root and root.exists():
-                for pat in patterns:
-                    candidates.extend(root.glob(pat))
-    elif sys_name == "Darwin":
-        roots = [Path("/Applications"), home / "Applications", home / "Downloads", home / "Desktop"]
-        for root in roots:
-            if root.exists():
-                candidates.extend(root.glob("*OpenD*GUI*.app"))
-                candidates.extend(root.glob("*OpenD*/*OpenD*GUI*.app"))
-                candidates.extend(root.glob("*OpenD*.app"))
-                candidates.extend(root.glob("*OpenD*/*OpenD*.app"))
-
-    for c in candidates:
-        if c.exists():
-            return c
-    return None
-
-
 def launch_or_download_opend() -> dict[str, Any]:
-    """Launch local OpenD if found on disk; otherwise open the official moomoo OpenD download page."""
-    exe = find_local_opend_executable()
-    if exe is not None:
-        try:
-            if platform.system() == "Darwin" and exe.suffix == ".app":
-                subprocess.Popen(["open", str(exe)])  # noqa: S603, S607
-            else:
-                subprocess.Popen([str(exe)], cwd=str(exe.parent))  # noqa: S603
-            return {"launched": True, "path": str(exe), "opened_download": False}
-        except OSError:
-            pass
-
-    webbrowser.open(OPEND_DOWNLOAD_URL)
-    return {"launched": False, "path": None, "opened_download": True, "url": OPEND_DOWNLOAD_URL}
+    """Find local OpenD, or automatically download + install from official moomoo CDN and launch it."""
+    return ensure_and_launch_opend(auto_download=True, verbose=True)
 
 
 @dataclass(slots=True)

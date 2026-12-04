@@ -12,6 +12,7 @@ import urllib.request
 import webbrowser
 
 from moomoo_oneclick.gateway import MoomooOneClickGateway, is_port_open, launch_or_download_opend
+from moomoo_oneclick.opend_installer import ensure_and_launch_opend, find_local_opend_executable
 from moomoo_oneclick.wizard import create_wizard_server
 
 
@@ -83,6 +84,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8765, help="Local wizard web port (default: 8765).")
     parser.add_argument("--demo", action="store_true", help="Run in offline demo preview mode.")
     parser.add_argument("--check", action="store_true", help="Print current OpenD & account status JSON and exit.")
+    parser.add_argument(
+        "--install-opend",
+        action="store_true",
+        help="Ensure official moomoo OpenD is downloaded, installed, and launched locally, then exit.",
+    )
     parser.add_argument("--background", action="store_true", help="Start detached background server, open UI, and exit 0.")
     parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser window.")
     args = parser.parse_args(argv)
@@ -91,6 +97,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.check:
         print(json.dumps(gw.inspect_status().to_dict(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.install_opend:
+        if args.demo or is_port_open("127.0.0.1", 11111, timeout=0.6):
+            print("[OK] Local moomoo OpenD is already running on 127.0.0.1:11111.")
+            return 0
+        result = ensure_and_launch_opend(auto_download=True, verbose=True)
+        print(json.dumps(result, ensure_ascii=False))
         return 0
 
     port = _pick_port(args.port)
@@ -104,7 +118,9 @@ def main(argv: list[str] | None = None) -> int:
         if not args.no_browser:
             webbrowser.open(url)
             if not args.demo and not is_port_open("127.0.0.1", 11111, timeout=0.5):
-                launch_or_download_opend()
+                # Launch if already downloaded; otherwise --install-opend or UI button handles full download
+                if find_local_opend_executable() is not None:
+                    ensure_and_launch_opend(auto_download=False, verbose=False)
         print(f"[OK] Wizard is running in background at {url}")
         return 0
 

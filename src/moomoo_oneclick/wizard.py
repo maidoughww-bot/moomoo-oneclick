@@ -56,7 +56,7 @@ WIZARD_HTML = """<!DOCTYPE html>
       <span id="opendPill" class="pill wait">正在检测...</span>
     </div>
     <p class="desc" id="hintText">正在自动扫描本地 127.0.0.1:11111 网关与全球 6 大地区账户...</p>
-    <button class="btn-sec" onclick="openOpenD()">一键打开 / 下载官方 moomoo OpenD 窗口</button>
+    <button id="openBtn" class="btn-sec" onclick="openOpenD()">一键打开本地 OpenD 登录框（本机未装会自动下载安装）</button>
     <div class="stat-box" id="accBox">等待登录 OpenD 后自动显示你的模拟盘账户...</div>
   </div>
 
@@ -119,9 +119,18 @@ async function refreshStatus() {
 }
 
 async function openOpenD() {
-  const r = await fetch('/api/open-opend', {method:'POST'});
-  const d = await r.json();
-  alert(d.launched ? ('已为你启动本机 OpenD：' + d.path + '\\n请在弹出的窗口输入账号密码登录！') : '已为你打开 moomoo 官方 OpenD 下载页，下载安装后打开输入账号密码即可！');
+  const btn = document.getElementById('openBtn');
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '正在自动检测 / 下载并启动官方 OpenD，请稍候（首次约 30 秒）...';
+  try {
+    const r = await fetch('/api/open-opend', {method:'POST'});
+    const d = await r.json();
+    alert(d.launched ? ('已自动为你启动官方 OpenD！\\n请在弹出的窗口输入账号密码登录即可！') : '已为你打开 moomoo 官方 OpenD 下载页，安装后打开输入账号密码即可！');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
 }
 
 async function unlockTrade() {

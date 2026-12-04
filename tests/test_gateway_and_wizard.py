@@ -125,6 +125,26 @@ def test_wizard_http_endpoints() -> None:
 
 
 import unittest
+import tempfile
+from pathlib import Path
+from moomoo_oneclick.opend_installer import _is_installer_exe, find_local_opend_executable
+
+
+def test_opend_installer_detection() -> None:
+    assert _is_installer_exe(Path("moomoo_OpenD-GUI_10.12.7208_Windows.exe")) is True
+    assert _is_installer_exe(Path("CrashReporter.exe")) is True
+    assert _is_installer_exe(Path("moomoo_OpenD-GUI.exe")) is False
+
+    with tempfile.TemporaryDirectory() as td:
+        from unittest.mock import patch
+
+        with patch.dict("os.environ", {"MOOMOO_ONECLICK_HOME": td}):
+            portable_dir = Path(td) / "opend" / "dist" / "moomoo_OpenD_10.12.7208_Windows"
+            portable_dir.mkdir(parents=True, exist_ok=True)
+            exe = portable_dir / "OpenD.exe"
+            exe.write_bytes(b"MZ")
+            found = find_local_opend_executable(include_portable_cli=True)
+            assert found is not None
 
 
 class StdlibSuite(unittest.TestCase):
@@ -135,4 +155,5 @@ class StdlibSuite(unittest.TestCase):
         test_demo_gateway_status_and_paper_order()
         test_auto_region_discovery_with_fake_sdk()
         test_wizard_http_endpoints()
+        test_opend_installer_detection()
 
