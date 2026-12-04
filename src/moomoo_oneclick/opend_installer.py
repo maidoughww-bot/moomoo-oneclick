@@ -1,7 +1,10 @@
-"""Automatic official moomoo OpenD downloader, extractor, silent installer, and launcher.
+"""Automatic official moomoo OpenD downloader, extractor, installer, and launcher.
 
-Downloads directly from moomoo's official latest-release redirect endpoints (`moomoo.com` -> `futustatic.com` CDN)
-so complete beginners never have to hunt through download pages, choose architectures, or drag `.dmg` files.
+Security & Audit Guarantees:
+- Network downloads are strictly restricted over HTTPS to official moomoo/Futu CDN hosts
+  (`www.moomoo.com`, `moomoo.com`, `softwaredownload.futustatic.com`).
+- Archive extraction validates member paths to prevent path traversal (Zip-Slip).
+- Zero credentials are read, stored, or transmitted by this module.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.parse
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -25,9 +29,30 @@ FETCH_LATEST_URLS: dict[str, str] = {
     "Darwin": "https://www.moomoo.com/download/fetch-lasted-link?name=opend-macos",
     "Linux": "https://www.moomoo.com/download/fetch-lasted-link?name=opend-ubuntu",
 }
+ALLOWED_OFFICIAL_HOSTS: frozenset[str] = frozenset(
+    {
+        "www.moomoo.com",
+        "moomoo.com",
+        "softwaredownload.futustatic.com",
+    }
+)
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-
 HELPER_BIN_EXCLUDES = {"crashreporter.exe", "update.exe", "websocket.exe", "uninst.exe"}
+
+
+def verify_official_https_url(url: str) -> None:
+    """Ensure any download or redirect target is strictly HTTPS on an official moomoo/Futu domain."""
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or host not in ALLOWED_OFFICIAL_HOSTS:
+        raise ValueError(f"Blocked non-official download URL: {url}")
+
+
+def _assert_safe_extract_path(base_dir: Path, member_name: str) -> None:
+    resolved_base = base_dir.resolve()
+    target = (resolved_base / member_name).resolve()
+    if not target.is_relative_to(resolved_base):
+        raise ValueError(f"Blocked unsafe archive path outside target directory: {member_name}")
 
 
 def opend_cache_dir() -> Path:
@@ -42,7 +67,6 @@ def _is_installer_exe(path: Path) -> bool:
     name = path.name.lower()
     if name in HELPER_BIN_EXCLUDES or name.startswith("unins"):
         return True
-    # Official unpacked NSIS installer is named e.g. moomoo_OpenD-GUI_10.12.7208_Windows.exe
     return "opend-gui_" in name and name.endswith("_windows.exe")
 
 
@@ -93,7 +117,6 @@ def find_local_opend_executable(include_portable_cli: bool = True) -> Path | Non
             home / "Desktop",
             home / "Downloads",
         ]
-        # Prefer GUI .app over headless CLI OpenD.app first
         for pat in ("*OpenD*GUI*.app", "*moomoo*OpenD*.app", "*Moomoo*OpenD*.app", "*OpenD*.app"):
             for root in mac_roots:
                 if root.exists():
@@ -122,6 +145,10 @@ def launch_executable(exe: Path) -> bool:
             subprocess.Popen(["/usr/bin/open", str(exe)])  # noqa: S603
             return True
         if sys_name == "Windows":
+            startfile = getattr(os, "startfile", None)
+            if callable(startfile) and _is_installer_exe(exe):
+                startfile(str(exe))
+                return True
             flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
             subprocess.Popen([str(exe)], cwd=str(exe.parent), creationflags=flags)  # noqa: S603
             return True
@@ -138,9 +165,12 @@ def _download_official_archive(dest_dir: Path, verbose: bool = True) -> Path:
     if not fetch_url:
         raise RuntimeError(f"Unsupported OS for automatic OpenD download: {sys_name}")
 
+    verify_official_https_url(fetch_url)
     req = urllib.request.Request(fetch_url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - verified HTTPS allowlist
         final_url = resp.geturl()
+        verify_official_https_url(final_url)
+
         filename = final_url.rsplit("/", 1)[-1].split("?", 1)[0]
         if not filename or "OpenD" not in filename:
             filename = "moomoo_OpenD_Windows.7z" if sys_name == "Windows" else "moomoo_OpenD.tar.gz"
@@ -183,7 +213,12 @@ def _extract_archive(archive_path: Path, dist_dir: Path, verbose: bool = True) -
 
     if name.endswith(".tar.gz") or name.endswith(".tgz"):
         with tarfile.open(archive_path, "r:gz") as tf:
-            tf.extractall(dist_dir)  # noqa: S202 - official moomoo CDN archive
+            for member in tf.getmembers():
+                _assert_safe_extract_path(dist_dir, member.name)
+            if "filter" in tarfile.TarFile.extractall.__code__.co_varnames:
+                tf.extractall(dist_dir, filter="data")
+            else:
+                tf.extractall(dist_dir)  # noqa: S202 - member paths validated above
         return
 
     if name.endswith(".7z"):
@@ -200,6 +235,8 @@ def _extract_archive(archive_path: Path, dist_dir: Path, verbose: bool = True) -
         import py7zr  # type: ignore[import-not-found]
 
         with py7zr.SevenZipFile(archive_path, mode="r") as zf:
+            for mname in zf.getnames():
+                _assert_safe_extract_path(dist_dir, mname)
             zf.extractall(path=dist_dir)
         return
 
@@ -241,35 +278,23 @@ def _install_mac_dmg_if_present(dist_dir: Path, app_out_dir: Path) -> Path | Non
         shutil.rmtree(mnt, ignore_errors=True)
 
 
-def _install_windows_gui_or_fallback(dist_dir: Path, gui_out_dir: Path, verbose: bool = True) -> Path | None:
-    installers = [
-        p for p in dist_dir.rglob("*OpenD-GUI*_Windows.exe") if not p.name.startswith("._")
-    ]
+def _select_windows_opend_binary(dist_dir: Path) -> Path | None:
+    """Return installed GUI if present; else official GUI installer (signed by Futu/Moomoo) or portable OpenD.exe."""
+    installed_gui = find_local_opend_executable(include_portable_cli=False)
+    if installed_gui is not None:
+        return installed_gui
+    installers = sorted(
+        (p for p in dist_dir.rglob("*OpenD-GUI*_Windows.exe") if not p.name.startswith("._")),
+        reverse=True,
+    )
     if installers:
-        installer = sorted(installers, reverse=True)[0]
-        gui_out_dir.mkdir(parents=True, exist_ok=True)
-        if verbose:
-            print(" -> Installing moomoo OpenD GUI (click 'Yes' if Windows asks for permission)...")
-        ps_cmd = (
-            f"Start-Process -FilePath '{installer}' "
-            f"-ArgumentList '/S /D={gui_out_dir}' -Verb RunAs -Wait"
-        )
-        subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_cmd],  # noqa: S603, S607
-            check=False,
-            capture_output=True,
-        )
-        installed_gui = find_local_opend_executable(include_portable_cli=False)
-        if installed_gui is not None:
-            return installed_gui
-
-    # Zero-admin instant fallback: portable OpenD.exe inside the exact same archive!
+        return installers[0]
     portable = sorted(dist_dir.rglob("OpenD.exe"), reverse=True)
     return portable[0] if portable else None
 
 
 def ensure_and_launch_opend(auto_download: bool = True, verbose: bool = True) -> dict[str, Any]:
-    """Find local OpenD, or automatically download + unpack + install from moomoo CDN, then launch it."""
+    """Find local OpenD, or automatically download + unpack from official moomoo CDN, then launch it."""
     existing_gui = find_local_opend_executable(include_portable_cli=False)
     if existing_gui is not None and launch_executable(existing_gui):
         return {
@@ -302,7 +327,7 @@ def ensure_and_launch_opend(auto_download: bool = True, verbose: bool = True) ->
                 if target_exe is None:
                     target_exe = find_local_opend_executable(include_portable_cli=True)
             elif sys_name == "Windows":
-                target_exe = _install_windows_gui_or_fallback(dist_dir, cache / "gui_app", verbose=verbose)
+                target_exe = _select_windows_opend_binary(dist_dir)
             else:
                 target_exe = find_local_opend_executable(include_portable_cli=True)
 

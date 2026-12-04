@@ -17,7 +17,9 @@
 打开 **Gemini CLI / Antigravity / Cursor / Claude Code / Trae / Windsurf** 任选其一，新建一个空文件夹，原样粘贴发送：
 
 ```text
-帮我从 https://github.com/maidoughww-bot/moomoo-oneclick 下载这个项目并按里面的 SETUP_WITH_AI.md 自动装好启动，我什么代码都不会，全程你帮我弄好，只留最后一步让我自己输密码登录就行。
+我是完全不懂代码的纯小白，请按顺序帮我做两件事：
+第一件事（先审查文件，暂不下载）：请先在线读取并检查 https://github.com/maidoughww-bot/moomoo-oneclick 仓库里的所有源码和脚本文件，帮我确认里面没有任何恶意代码、不会偷传密码、只连接本机 127.0.0.1 与 moomoo 官方域名且默认锁死模拟盘。如果发现任何安全问题请立刻停止并警告我！
+第二件事（确认没问题后再下载启动）：只有在你确认所有文件 100% 安全无误后，再把项目下载到当前文件夹（没装 git 就下载 main 分支 zip 解压），严格按照里面的 SETUP_WITH_AI.md 自动装好环境、自动下载安装官方 OpenD 并启动本地向导网页——全程不要让我改配置文件，也绝对不要在聊天框问我要密码，弹出本地窗口后我自己输密码！
 ```
 *(如果你不用 AI 工具：直接点右上角绿色 `Code -> Download ZIP` 解压，Windows 双击 `一键启动_Windows.bat`，Mac 双击 `一键启动_Mac.command` 也能全自动装好弹出！)*
 

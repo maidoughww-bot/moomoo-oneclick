@@ -127,7 +127,12 @@ def test_wizard_http_endpoints() -> None:
 import unittest
 import tempfile
 from pathlib import Path
-from moomoo_oneclick.opend_installer import _is_installer_exe, find_local_opend_executable
+from moomoo_oneclick.opend_installer import (
+    _assert_safe_extract_path,
+    _is_installer_exe,
+    find_local_opend_executable,
+    verify_official_https_url,
+)
 
 
 def test_opend_installer_detection() -> None:
@@ -135,7 +140,27 @@ def test_opend_installer_detection() -> None:
     assert _is_installer_exe(Path("CrashReporter.exe")) is True
     assert _is_installer_exe(Path("moomoo_OpenD-GUI.exe")) is False
 
+    verify_official_https_url("https://www.moomoo.com/download/fetch-lasted-link?name=opend-macos")
+    verify_official_https_url("https://softwaredownload.futustatic.com/moomoo_OpenD_10.12.7208_Mac.tar.gz")
+
+    for bad_url in (
+        "http://www.moomoo.com/download/OpenAPI",
+        "https://evil-mirror.example.com/OpenD.exe",
+    ):
+        try:
+            verify_official_https_url(bad_url)
+            raise AssertionError("Expected ValueError for untrusted URL")
+        except ValueError:
+            pass
+
     with tempfile.TemporaryDirectory() as td:
+        _assert_safe_extract_path(Path(td), "moomoo_OpenD/OpenD.app/Contents/MacOS/OpenD")
+        try:
+            _assert_safe_extract_path(Path(td), "../../etc/passwd")
+            raise AssertionError("Expected ValueError for path traversal")
+        except ValueError:
+            pass
+
         from unittest.mock import patch
 
         with patch.dict("os.environ", {"MOOMOO_ONECLICK_HOME": td}):
