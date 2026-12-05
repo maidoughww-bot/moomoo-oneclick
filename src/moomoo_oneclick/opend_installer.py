@@ -141,7 +141,6 @@ def launch_executable(exe: Path) -> bool:
     sys_name = platform.system()
     try:
         if sys_name == "Darwin" and exe.suffix == ".app":
-            subprocess.run(["/usr/bin/xattr", "-cr", str(exe)], check=False, capture_output=True)  # noqa: S603
             subprocess.Popen(["/usr/bin/open", str(exe)])  # noqa: S603
             return True
         if sys_name == "Windows":
@@ -268,7 +267,6 @@ def _install_mac_dmg_if_present(dist_dir: Path, app_out_dir: Path) -> Path | Non
         if dest_app.exists():
             shutil.rmtree(dest_app, ignore_errors=True)
         shutil.copytree(src_app, dest_app, symlinks=True)
-        subprocess.run(["/usr/bin/xattr", "-cr", str(dest_app)], check=False, capture_output=True)  # noqa: S603
         return dest_app
     except Exception:
         app_out_dir.mkdir(parents=True, exist_ok=True)

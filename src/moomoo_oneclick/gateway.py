@@ -1,23 +1,22 @@
-"""Zero-config local moomoo OpenD auto-discovery, password-MD5 unlock, and paper test order."""
+"""Zero-config local moomoo OpenD auto-discovery and strictly-SIMULATE paper test order.
+
+Security Guarantees:
+- Zero passwords (neither login password nor 6-digit trade password) are ever requested, received, hashed, or stored.
+- Real-account `unlock_trade` is intentionally omitted: only `TrdEnv.SIMULATE` (Paper Trading) is supported.
+- Connects strictly to loopback `127.0.0.1`.
+"""
 
 from __future__ import annotations
 
-import hashlib
-import os
-import platform
 import signal
 import socket
-import subprocess
-import webbrowser
 from dataclasses import asdict, dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
-from pathlib import Path
 from typing import Any
 
 from moomoo_oneclick.opend_installer import (
     OPEND_DOWNLOAD_PAGE as OPEND_DOWNLOAD_URL,
     ensure_and_launch_opend,
-    find_local_opend_executable,
 )
 
 DEFAULT_HOST = "127.0.0.1"
@@ -41,16 +40,6 @@ def mask_account(acc_id: str | int | None) -> str:
     if not s:
         return "***"
     return "****" if len(s) <= 4 else f"***{s[-4:]}"
-
-
-def md5_trade_password(raw_password: str) -> str:
-    """Hash a trade password to 32-char lowercase MD5 locally in memory (never stored on disk)."""
-    cleaned = raw_password.strip()
-    if not cleaned:
-        raise ValueError("密码不能为空")
-    if len(cleaned) == 32 and all(c in "0123456789abcdefABCDEF" for c in cleaned):
-        return cleaned.lower()
-    return hashlib.md5(cleaned.encode("utf-8")).hexdigest().lower()  # noqa: S324 - required by moomoo SDK
 
 
 def round_us_tick(price: float) -> float:
@@ -88,6 +77,7 @@ class GatewayStatus:
     sdk_installed: bool
     opend_port_listening: bool
     connected: bool
+    demo_mode: bool = False
     region_firm: str = ""
     paper_account: AccountSummary | None = None
     real_account_detected: bool = False
@@ -123,7 +113,7 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
 
 
 class MoomooOneClickGateway:
-    """Zero-configuration local connector for moomoo OpenD."""
+    """Zero-configuration, zero-password local connector for moomoo OpenD (SIMULATE only)."""
 
     def __init__(
         self,
@@ -136,20 +126,14 @@ class MoomooOneClickGateway:
         self.port = port
         self.demo_mode = demo_mode
         self._sdk = sdk_module
-        self._unlocked_md5: str | None = None
-
-    def set_trade_password(self, raw_password: str) -> str:
-        """Convert user's 6-digit trade password to MD5 in RAM only."""
-        self._unlocked_md5 = md5_trade_password(raw_password)
-        return self._unlocked_md5
 
     def inspect_status(self) -> GatewayStatus:
-        """Auto-detect OpenD, region firm, paper account balance, and live SPY quote."""
+        """Auto-detect OpenD, 7 global region firms, paper account balance, and live SPY quote."""
         if self.demo_mode:
             paper = AccountSummary(
-                masked_id="***8801",
+                masked_id="DEMO-8801",
                 env="SIMULATE",
-                firm="FUTUINC (Auto)",
+                firm="FUTUINC (DEMO)",
                 cash_usd=100_000.00,
                 total_assets_usd=100_000.00,
                 sim_type="STOCK_AND_OPTION",
@@ -158,11 +142,12 @@ class MoomooOneClickGateway:
                 sdk_installed=True,
                 opend_port_listening=True,
                 connected=True,
-                region_firm="FUTUINC",
+                demo_mode=True,
+                region_firm="FUTUINC (DEMO)",
                 paper_account=paper,
-                real_account_detected=True,
+                real_account_detected=False,
                 spy_price=582.40,
-                hint="演示模式已就绪：moomoo Trade API 已连通模拟盘！",
+                hint="【离线演示模式 DEMO】当前展示内置教学样本数据，未连接真实 OpenD。不带 --demo 启动即可连接本机模拟盘。",
                 accounts=[paper],
             )
 
@@ -181,10 +166,9 @@ class MoomooOneClickGateway:
                 sdk_installed=True,
                 opend_port_listening=False,
                 connected=False,
-                hint="还没检测到本地 moomoo OpenD 登录：请点上方按钮打开 OpenD，输入你的账号密码登录即可！",
+                hint="尚未检测到本机 OpenD 登录：请点击上方按钮启动官方 OpenD，在官方客户端内输入账号密码登录。",
             )
 
-        # Auto-scan global security firms so the user NEVER needs to configure region codes!
         detected_firm = ""
         paper_acc: AccountSummary | None = None
         real_seen = False
@@ -279,81 +263,44 @@ class MoomooOneClickGateway:
                 opend_port_listening=True,
                 connected=False,
                 spy_price=spy_last,
-                hint="OpenD 已打开，但还没登录完成（如果弹出了手机短信验证码，请在 OpenD 窗口里输入验证码）。",
+                hint="OpenD 已启动但尚未完成登录（若弹出设备验证码，请在官方 OpenD 窗口内完成验证）。",
             )
 
         return GatewayStatus(
             sdk_installed=True,
             opend_port_listening=True,
             connected=True,
+            demo_mode=False,
             region_firm=detected_firm,
             paper_account=paper_acc,
             real_account_detected=real_seen,
             spy_price=spy_last,
-            hint="恭喜！你的本地 moomoo Trade API 已成功连通模拟盘！",
+            hint="本机 moomoo Trade API 已成功连通模拟盘（SIMULATE）。",
             accounts=all_summaries,
         )
 
-    def unlock_trade_check(self, raw_trade_password: str) -> dict[str, Any]:
-        """Verify user's 6-digit trade password against local OpenD (hashed in RAM, never saved)."""
-        pwd_md5 = self.set_trade_password(raw_trade_password)
-        if self.demo_mode:
-            return {
-                "ok": True,
-                "message": "交易密码本地 MD5 校验通过！（仅保存在本机内存，未写入任何文件）",
-            }
-
-        if not is_port_open(self.host, self.port):
-            return {"ok": False, "message": "请先打开并登录本地 moomoo OpenD 窗口。"}
-
-        mm = _load_moomoo_safely(self._sdk)
-        for firm_name in GLOBAL_SECURITY_FIRMS:
-            firm_enum = getattr(mm.SecurityFirm, firm_name, None)
-            if firm_enum is None:
-                continue
-            trd_ctx = None
-            try:
-                trd_ctx = mm.OpenSecTradeContext(
-                    filter_trdmarket=mm.TrdMarket.US,
-                    host=self.host,
-                    port=self.port,
-                    security_firm=firm_enum,
-                )
-                ret, data = trd_ctx.unlock_trade(password_md5=pwd_md5, is_unlock=True)
-                if ret == RET_OK:
-                    return {
-                        "ok": True,
-                        "message": f"交易解锁成功（{firm_name}）！你的 Trade API 权限已完全就绪。",
-                    }
-            except Exception:
-                continue
-            finally:
-                if trd_ctx is not None:
-                    try:
-                        trd_ctx.close()
-                    except Exception:
-                        pass
-        return {"ok": False, "message": "交易解锁未通过：请检查输入的 6 位 moomoo 交易密码是否正确。"}
-
     def place_paper_test_order(self, symbol: str = "SPY") -> dict[str, Any]:
-        """Submit a 1-share US extended-hours-compatible LIMIT order strictly on SIMULATE (Paper Trading)."""
+        """Submit a 1-share US LIMIT order strictly on SIMULATE (Paper Trading — no trade unlock needed)."""
         clean_sym = symbol.strip().upper().replace("US.", "") or "SPY"
+        if not clean_sym.isalnum() or len(clean_sym) > 12:
+            return {"ok": False, "message": "请输入有效的美股代码（如 SPY、AAPL）。"}
         code = f"US.{clean_sym}"
 
         if self.demo_mode:
             return {
                 "ok": True,
-                "order_id": "SIM-20268801",
+                "demo": True,
+                "order_id": "DEMO-SIM-0001",
                 "symbol": clean_sym,
                 "qty": 1,
                 "limit_price": 582.98,
                 "env": "SIMULATE",
-                "masked_account": "***8801",
-                "message": f"模拟盘下单成功！已提交买入 1 股 {clean_sym} @ $582.98（支持美股23小时夜盘限价单）",
+                "masked_account": "DEMO-8801",
+                "message": f"【演示模式 DEMO · 非真实委托】样本回执：模拟买入 1 股 {clean_sym} @ $582.98（订单号 DEMO-SIM-0001）",
             }
 
         if not is_port_open(self.host, self.port):
-            return {"ok": False, "message": "请先打开并登录本地 moomoo OpenD。"}
+            return {"ok": False, "message": "请先启动并登录本机官方 moomoo OpenD。"}
 
         mm = _load_moomoo_safely(self._sdk)
         ref_price = 580.00
@@ -418,6 +365,7 @@ class MoomooOneClickGateway:
                 oid = str(orows[0].get("order_id", "")) if orows else ""
                 return {
                     "ok": True,
+                    "demo": False,
                     "order_id": oid,
                     "symbol": clean_sym,
                     "qty": 1,
@@ -425,8 +373,8 @@ class MoomooOneClickGateway:
                     "env": "SIMULATE",
                     "masked_account": mask_account(acc_id),
                     "message": (
-                        f"模拟盘下单成功！订单号 {oid}：买入 1 股 {clean_sym} @ ${limit_price:.2f} "
-                        f"（账户 {mask_account(acc_id)}，快打开手机 moomoo 模拟盘查看！）"
+                        f"模拟盘下单已提交！订单号 {oid}：买入 1 股 {clean_sym} @ ${limit_price:.2f} "
+                        f"（账户 {mask_account(acc_id)}，可在手机 moomoo App『模拟交易』查看）"
                     ),
                 }
             except Exception:
@@ -438,4 +386,4 @@ class MoomooOneClickGateway:
                     except Exception:
                         pass
 
-        return {"ok": False, "message": "未找到可用的美股模拟盘账户，请先在手机 moomoo App 里点开一次『模拟交易』激活。"}
+        return {"ok": False, "message": "未找到可用的美股模拟盘账户，请先在手机 moomoo App 点开一次『模拟交易』激活。"}
