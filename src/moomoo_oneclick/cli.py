@@ -74,6 +74,11 @@ def _stop_background_wizard(port: int) -> int:
         print(f"[OK] No background wizard is running on port {port}.")
         return 0
 
+    if not _wizard_alive(port):
+        pid_path.unlink(missing_ok=True)
+        print(f"[OK] 没有在运行的后台向导（已清理端口 {port} 的过期 PID 文件）。")
+        return 0
+
     try:
         pid = int(pid_path.read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
@@ -82,13 +87,15 @@ def _stop_background_wizard(port: int) -> int:
         return 1
 
     _terminate_pid(pid)
+    stopped = False
     for _ in range(20):
         if not _wizard_alive(port):
+            stopped = True
             break
         time.sleep(0.1)
 
     pid_path.unlink(missing_ok=True)
-    if _wizard_alive(port):
+    if not stopped:
         print(f"[ERROR] Background wizard on port {port} (PID {pid}) did not stop.")
         return 1
     print(f"[OK] Background wizard on port {port} (PID {pid}) stopped.")

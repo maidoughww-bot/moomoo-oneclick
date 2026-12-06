@@ -263,12 +263,24 @@ def test_cli_stop_and_version() -> None:
         with patch("moomoo_oneclick.cli._wizard_alive", return_value=False):
             assert cli_mod.main(["--stop", "--port", "18765"]) == 0
 
+        # 1. Stale PID file (wizard not alive): remove PID file, never terminate PID
         pid_path = cli_mod._pid_file(18765)
         pid_path.write_text("999999", encoding="utf-8")
         terminated: list[int] = []
         with (
             patch("moomoo_oneclick.cli._terminate_pid", side_effect=lambda p: terminated.append(p) or True),
             patch("moomoo_oneclick.cli._wizard_alive", return_value=False),
+        ):
+            assert cli_mod.main(["--stop", "--port", "18765"]) == 0
+            assert terminated == []
+            assert not pid_path.exists()
+
+        # 2. Alive wizard: terminate PID, wait until stopped, remove PID file
+        pid_path.write_text("999999", encoding="utf-8")
+        terminated.clear()
+        with (
+            patch("moomoo_oneclick.cli._terminate_pid", side_effect=lambda p: terminated.append(p) or True),
+            patch("moomoo_oneclick.cli._wizard_alive", side_effect=[True, False]),
         ):
             assert cli_mod.main(["--stop", "--port", "18765"]) == 0
             assert terminated == [999999]
