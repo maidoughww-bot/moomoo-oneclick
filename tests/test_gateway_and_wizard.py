@@ -14,6 +14,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from moomoo_oneclick import __version__
+from moomoo_oneclick import cli as cli_mod
 from moomoo_oneclick.gateway import (
     GLOBAL_SECURITY_FIRMS,
     MoomooOneClickGateway,
@@ -255,6 +257,24 @@ def test_wizard_http_and_csrf_protection() -> None:
         srv.server_close()
 
 
+def test_cli_stop_and_version() -> None:
+    assert __version__ == "0.2.1"
+    with tempfile.TemporaryDirectory() as td, patch.dict("os.environ", {"MOOMOO_ONECLICK_HOME": td}):
+        with patch("moomoo_oneclick.cli._wizard_alive", return_value=False):
+            assert cli_mod.main(["--stop", "--port", "18765"]) == 0
+
+        pid_path = cli_mod._pid_file(18765)
+        pid_path.write_text("999999", encoding="utf-8")
+        terminated: list[int] = []
+        with (
+            patch("moomoo_oneclick.cli._terminate_pid", side_effect=lambda p: terminated.append(p) or True),
+            patch("moomoo_oneclick.cli._wizard_alive", return_value=False),
+        ):
+            assert cli_mod.main(["--stop", "--port", "18765"]) == 0
+            assert terminated == [999999]
+            assert not pid_path.exists()
+
+
 def test_opend_installer_detection() -> None:
     assert _is_installer_exe(Path("moomoo_OpenD-GUI_10.12.7208_Windows.exe")) is True
     assert _is_installer_exe(Path("CrashReporter.exe")) is True
@@ -305,4 +325,5 @@ class StdlibSuite(unittest.TestCase):
         test_live_sdk_region_discovery_and_non_demo_paper_order()
         test_non_demo_order_when_opend_closed()
         test_wizard_http_and_csrf_protection()
+        test_cli_stop_and_version()
         test_opend_installer_detection()
