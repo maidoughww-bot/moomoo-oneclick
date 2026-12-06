@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "moomoo-oneclick"
-version = "1.0.0"
-description = "Zero-config local setup wizard for moomoo OpenD & Trade API. Paste one AI prompt, type your password locally, and connect in 60 seconds."
+version = "0.2.1"
+description = "Zero-config local setup wizard for moomoo OpenD & Trade API (SIMULATE paper trading only; sign in only inside the official OpenD app)."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"

@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
 import urllib.request
 import webbrowser
+from pathlib import Path
 
 from moomoo_oneclick.gateway import MoomooOneClickGateway, is_port_open, launch_or_download_opend
 from moomoo_oneclick.opend_installer import ensure_and_launch_opend, find_local_opend_executable
@@ -43,6 +45,56 @@ def _pick_port(preferred: int) -> int:
     return preferred
 
 
+def _pid_file(port: int) -> Path:
+    base = os.environ.get("MOOMOO_ONECLICK_HOME")
+    root = Path(base) if base else (Path.home() / ".moomoo-oneclick")
+    root.mkdir(parents=True, exist_ok=True)
+    return root / f"wizard_{port}.pid"
+
+
+def _terminate_pid(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+        return True
+    except OSError:
+        return False
+
+
+def _stop_background_wizard(port: int) -> int:
+    pid_path = _pid_file(port)
+    if not pid_path.exists():
+        if _wizard_alive(port):
+            print(
+                f"[WARN] Wizard is running on port {port}, but no PID file was found "
+                "(if started in foreground, press Ctrl+C in its terminal)."
+            )
+            return 1
+        print(f"[OK] No background wizard is running on port {port}.")
+        return 0
+
+    try:
+        pid = int(pid_path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        pid_path.unlink(missing_ok=True)
+        print(f"[WARN] Removed invalid PID file for port {port}.")
+        return 1
+
+    _terminate_pid(pid)
+    for _ in range(20):
+        if not _wizard_alive(port):
+            break
+        time.sleep(0.1)
+
+    pid_path.unlink(missing_ok=True)
+    if _wizard_alive(port):
+        print(f"[ERROR] Background wizard on port {port} (PID {pid}) did not stop.")
+        return 1
+    print(f"[OK] Background wizard on port {port} (PID {pid}) stopped.")
+    return 0
+
+
 def _spawn_detached_wizard(port: int, demo: bool) -> bool:
     if _wizard_alive(port):
         return True
@@ -66,11 +118,14 @@ def _spawn_detached_wizard(port: int, demo: bool) -> bool:
     else:
         kwargs["start_new_session"] = True
 
-    subprocess.Popen(cmd, **kwargs)  # noqa: S603
+    proc = subprocess.Popen(cmd, **kwargs)  # noqa: S603
+    pid_path = _pid_file(port)
+    pid_path.write_text(str(proc.pid), encoding="utf-8")
     for _ in range(35):
         if _wizard_alive(port):
             return True
         time.sleep(0.15)
+    pid_path.unlink(missing_ok=True)
     return False
 
 
@@ -90,8 +145,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Ensure official moomoo OpenD is downloaded, installed, and launched locally, then exit.",
     )
     parser.add_argument("--background", action="store_true", help="Start detached background server, open UI, and exit 0.")
+    parser.add_argument("--stop", action="store_true", help="Stop a background wizard server started with --background.")
     parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser window.")
     args = parser.parse_args(argv)
+
+    if args.stop:
+        return _stop_background_wizard(args.port)
 
     gw = MoomooOneClickGateway(demo_mode=args.demo)
 
@@ -122,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
                 if find_local_opend_executable() is not None:
                     ensure_and_launch_opend(auto_download=False, verbose=False)
         print(f"[OK] Wizard is running in background at {url}")
+        print(f" -> Stop anytime with: python -m moomoo_oneclick --stop --port {port}")
         return 0
 
     if _wizard_alive(port):
@@ -135,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     print("[OK] Prof. Rou moomoo Trade API Wizard Started!")
     print(f" -> Local URL: {url}")
     print(" -> Next step: Log in inside the official moomoo OpenD window.")
+    print(" -> 免责声明：仅模拟盘教学 · 不构成投资建议 · 非 moomoo 官方工具")
     print("    (Press Ctrl+C anytime to stop)")
     print("=" * 62)
 

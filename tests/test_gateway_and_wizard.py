@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import http.client
 import json
+import platform
 import tempfile
 import threading
 import unittest
@@ -200,7 +202,40 @@ def test_wizard_http_and_csrf_protection() -> None:
         except urllib.error.HTTPError as err:
             assert err.code == 404
 
-        # 4. Valid same-origin POST -> 200 OK
+        # 4. Evil Host header on GET /api/status, GET /, and POST -> 403 Forbidden
+        for method, path, body, extra_headers in (
+            ("GET", "/api/status", None, {}),
+            ("GET", "/", None, {}),
+            ("POST", "/api/test-order", b'{"symbol":"SPY"}', {"Content-Type": "application/json", CSRF_HEADER: "1"}),
+        ):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                hdrs = {"Host": f"evil.example:{port}", **extra_headers}
+                conn.request(method, path, body=body, headers=hdrs)
+                resp = conn.getresponse()
+                resp.read()
+                assert resp.status == 403, f"Expected 403 for {method} {path} with evil Host, got {resp.status}"
+            finally:
+                conn.close()
+
+        # 5. Demo mode POST /api/open-opend must not download or launch OpenD
+        with patch("moomoo_oneclick.wizard.launch_or_download_opend") as mock_launch:
+            req_opend = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/open-opend",
+                data=b"{}",
+                headers={"Content-Type": "application/json", CSRF_HEADER: "1"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_opend) as resp:
+                od = json.loads(resp.read().decode("utf-8"))
+                assert od["ok"] is True
+                assert od["demo"] is True
+                assert od["launched"] is False
+                assert od["downloaded"] is False
+                assert od["message"]
+            mock_launch.assert_not_called()
+
+        # 6. Valid same-origin POST -> 200 OK
         req_ok = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/test-order",
             data=json.dumps({"symbol": "SPY"}).encode("utf-8"),
@@ -247,10 +282,15 @@ def test_opend_installer_detection() -> None:
             pass
 
         with patch.dict("os.environ", {"MOOMOO_ONECLICK_HOME": td}):
-            portable_dir = Path(td) / "opend" / "dist" / "moomoo_OpenD_10.12.7208_Windows"
+            sys_name = platform.system()
+            portable_dir = Path(td) / "opend" / "dist" / f"moomoo_OpenD_10.12.7208_{sys_name}"
             portable_dir.mkdir(parents=True, exist_ok=True)
-            exe = portable_dir / "OpenD.exe"
-            exe.write_bytes(b"MZ")
+            if sys_name == "Darwin":
+                (portable_dir / "OpenD.app").mkdir()
+            elif sys_name == "Linux":
+                (portable_dir / "OpenD").write_bytes(b"\x7fELF")
+            else:
+                (portable_dir / "OpenD.exe").write_bytes(b"MZ")
             found = find_local_opend_executable(include_portable_cli=True)
             assert found is not None
 

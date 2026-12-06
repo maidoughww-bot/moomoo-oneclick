@@ -3,7 +3,7 @@
 Security Guarantees:
 - Bound strictly to loopback `127.0.0.1`.
 - Zero password inputs: neither login passwords nor trade passwords are accepted here.
-- State-changing POST endpoints enforce same-origin (`127.0.0.1` / `localhost`) + custom `X-Moomoo-OneClick: 1` header against CSRF.
+- All GET and POST endpoints validate the `Host` header (`127.0.0.1` / `localhost`) against DNS rebinding; state-changing POST endpoints additionally enforce same-origin `Origin` + custom `X-Moomoo-OneClick: 1` header against CSRF.
 """
 
 from __future__ import annotations
@@ -89,7 +89,7 @@ WIZARD_HTML = """<!DOCTYPE html>
   </div>
 
   <div class="foot">
-    安全边界：本服务仅绑定本机回环地址 127.0.0.1，不收集任何密码，关闭终端即退出。<br>
+    安全边界：本服务仅绑定本机回环地址 127.0.0.1，不收集任何密码；前台模式按 Ctrl+C 退出，后台模式可运行 python -m moomoo_oneclick --stop 停止。<br>
     免责声明：仅用于官方 API 连通性与免费模拟盘（Paper Trading）教学演示，不含交易策略，不构成任何投资建议。
   </div>
 </div>
@@ -138,7 +138,11 @@ async function openOpenD() {
   try {
     const r = await fetch('/api/open-opend', {method:'POST', headers:POST_HEADERS, body:'{}'});
     const d = await r.json();
-    alert(d.launched ? '已启动本机官方 OpenD，请在弹出的官方窗口内输入账号密码登录。' : '已打开官方 OpenD 下载页，安装后启动并登录即可。');
+    if (d.message) {
+      alert(d.message);
+    } else {
+      alert(d.launched ? '已启动本机官方 OpenD，请在弹出的官方窗口内输入账号密码登录。' : '已打开官方 OpenD 下载页，安装后启动并登录即可。');
+    }
   } finally {
     btn.disabled = false;
     btn.textContent = orig;
@@ -165,6 +169,18 @@ setInterval(refreshStatus, 2500);
 """
 
 
+def _is_valid_loopback_host(headers: Any) -> bool:
+    """Validate that the Host header (when present) is strictly loopback (`127.0.0.1` or `localhost`)."""
+    host_hdr = (headers.get("Host") or "").strip()
+    if not host_hdr:
+        return True
+    if host_hdr.startswith("["):
+        host = host_hdr.split("]", 1)[0][1:].lower()
+    else:
+        host = host_hdr.split(":", 1)[0].lower()
+    return host in ALLOWED_LOOPBACK_HOSTS
+
+
 def _is_valid_same_origin_post(headers: Any) -> bool:
     """Block cross-site POST requests by requiring custom header + loopback Origin/Host."""
     if headers.get(CSRF_HEADER) != "1":
@@ -174,10 +190,7 @@ def _is_valid_same_origin_post(headers: Any) -> bool:
         parsed = urllib.parse.urlparse(origin)
         if (parsed.hostname or "").lower() not in ALLOWED_LOOPBACK_HOSTS:
             return False
-    host_hdr = (headers.get("Host") or "").split(":", 1)[0].lower()
-    if host_hdr and host_hdr not in ALLOWED_LOOPBACK_HOSTS:
-        return False
-    return True
+    return _is_valid_loopback_host(headers)
 
 
 def create_wizard_server(
@@ -206,6 +219,9 @@ def create_wizard_server(
             return json.loads(raw.decode("utf-8") or "{}")
 
         def do_GET(self) -> None:  # noqa: N802
+            if not _is_valid_loopback_host(self.headers):
+                self._send_json({"ok": False, "message": "Blocked non-loopback Host header."}, 403)
+                return
             if self.path in {"/", "/index.html"}:
                 body = WIZARD_HTML.encode("utf-8")
                 self.send_response(HTTPStatus.OK)
@@ -225,6 +241,18 @@ def create_wizard_server(
                 self._send_json({"ok": False, "message": "Blocked cross-origin request (CSRF protection)."}, 403)
                 return
             if self.path == "/api/open-opend":
+                if gateway.demo_mode:
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "demo": True,
+                            "launched": False,
+                            "downloaded": False,
+                            "opened_download": False,
+                            "message": "当前为离线演示模式（--demo），不会下载或启动本机 OpenD。去掉 --demo 启动即可连接真实模拟盘。",
+                        }
+                    )
+                    return
                 self._send_json(launch_or_download_opend())
                 return
             if self.path == "/api/test-order":
