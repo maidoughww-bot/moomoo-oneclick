@@ -1,8 +1,9 @@
 ---
-description: Idiot-proof zero-config setup rules for moomoo-oneclick
+description: Zero-config setup rules for moomoo-oneclick (pinned to v0.2.1)
 alwaysApply: true
 ---
 
-- Follow `SETUP_WITH_AI.md` automatically. Never ask the user to edit `.env` or YAML files.
-- Never ask for passwords in chat; launch `python -m moomoo_oneclick` so the user logs in locally.
-- On Windows PowerShell, invoke `.\.venv\Scripts\python` directly instead of `activate.ps1`.
+- Follow `SETUP_WITH_AI.md` and `AGENTS.md` step-by-step, pinned strictly to release tag `v0.2.1`. Review the source files and report findings honestly before installing or running anything.
+- Never ask the user to edit `.env` or YAML files, and ask for consent before installing Python 3.10+ if missing.
+- Never ask for passwords in chat; users sign in only inside the official `moomoo OpenD` desktop client, and orders stay strictly locked to `TrdEnv.SIMULATE`.
+- On Windows, invoke `./.venv/Scripts/python.exe` directly instead of `activate.ps1`. Stop a background wizard with `--stop`.
